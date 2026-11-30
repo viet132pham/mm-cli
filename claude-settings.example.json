@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mm me)",
+      "Bash(mm channels)",
+      "Bash(mm thread *)",
+      "Bash(mm search *)",
+      "Bash(mm history *)",
+      "Bash(mm file *)"
+    ],
+    "ask": [
+      "Bash(mm post *)",
+      "Bash(mm reply *)",
+      "Bash(mm logout*)"
+    ],
+    "deny": [
+      "Bash(mm login*)",
+      "Read(~/.config/mattermost/**)"
+    ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyRead": [
+        "~/.config/mattermost/token"
+      ]
+    }
+  }
+}

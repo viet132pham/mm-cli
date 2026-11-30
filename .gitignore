@@ -1,0 +1,9 @@
+# Không bao giờ commit token/config đăng nhập
+token
+config.json
+*.token
+.env
+.env.*
+
+__pycache__/
+*.pyc
