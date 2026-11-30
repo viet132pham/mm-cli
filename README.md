@@ -7,8 +7,6 @@ A small command-line client to read and send messages on a **self-hosted Matterm
 - Runs only when called: no daemon, nothing in the background.
 - Stable `--json` output and exit codes, so scripts and AI agents can rely on it.
 
-> The CLI's own messages (help text, errors) are in Vietnamese. Commands, flags and JSON keys are in English.
-
 ![Python](https://img.shields.io/badge/Python-3.8+-3776ab?logo=python&logoColor=white)
 ![Mattermost](https://img.shields.io/badge/Mattermost-API_v4-0058cc?logo=mattermost&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)

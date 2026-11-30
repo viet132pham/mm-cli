@@ -1,4 +1,4 @@
-"""Test offline cho mm-cli (không gọi mạng, không đọc token). Chạy: python3 -I -m unittest discover -s tests -v"""
+"""Offline tests for mm-cli (no network, no token). Run: python3 -I -m unittest discover -s tests -v"""
 import argparse
 import contextlib
 import importlib.machinery
@@ -27,7 +27,7 @@ POSTS = {
 
 
 class FakeClient(mm.Client):
-    """Client thật, nhưng request() trả dữ liệu giả và ghi lại tin đã gửi."""
+    """Real Client, but request() returns fake data and records what was sent."""
 
     def __init__(self):
         super().__init__("https://chat.example.com", "token")
@@ -49,7 +49,7 @@ class FakeClient(mm.Client):
         if method == "POST" and path == "/posts":
             self.sent.append(body)
             return dict(body, id="d" * 26)
-        raise AssertionError("request không mong đợi: %s %s" % (method, path))
+        raise AssertionError("unexpected request: %s %s" % (method, path))
 
 
 def run(cmd, cli, **kw):

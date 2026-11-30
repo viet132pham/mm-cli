@@ -1,14 +1,14 @@
 #!/usr/bin/python3 -I
-"""mm - CLI tối giản cho Mattermost self-hosted (REST API v4, session token).
+"""mm - minimal CLI for self-hosted Mattermost (REST API v4, session token).
 
-Đọc:  mm me | mm channels | mm thread <permalink|post_id> | mm search "<từ khóa>" [--team T]
-      mm history <team>/<channel> [-n 30] | mm file <permalink|post_id> [-o DIR]
-Ghi:  mm reply <permalink|post_id> "<nội dung>" | mm post <team>/<channel> "<nội dung>"   [--dry-run]
-      (nội dung là "-" thì đọc từ stdin)
-Auth: mm login | mm logout   (chỉ chạy trong terminal của bạn)
+Read:  mm me | mm channels | mm thread <permalink|post_id> | mm search "<terms>" [--team T]
+       mm history <team>/<channel> [-n 30] | mm file <permalink|post_id> [-o DIR]
+Write: mm reply <permalink|post_id> "<message>" | mm post <team>/<channel> "<message>"   [--dry-run]
+       (a message of "-" is read from stdin)
+Auth:  mm login | mm logout   (run only in your own terminal)
 
-Mọi lệnh có --json (cấu trúc gọn, ổn định cho script/AI). Exit: 0 OK, 1 lỗi, 2 sai cú pháp/dữ liệu nhập, 3 cần login.
-Token lưu ở ~/.config/mattermost/token (chmod 600), không lưu password.
+Every command has --json (compact, stable structure for scripts/AI). Exit: 0 OK, 1 error, 2 bad input, 3 login needed.
+The token is stored in ~/.config/mattermost/token (chmod 600); the password is never stored.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CONF_DIR = os.path.expanduser("~/.config/mattermost")
 CONF_FILE = os.path.join(CONF_DIR, "config.json")
 TOKEN_FILE = os.path.join(CONF_DIR, "token")
@@ -38,19 +38,19 @@ USER_AGENT = "mm-cli/%s (personal Mattermost CLI)" % VERSION
 
 
 class MMError(Exception):
-    """Lỗi khi chạy (API, mạng...). Message đã an toàn để in ra. Exit 1."""
+    """Runtime error (API, network...). The message is safe to print. Exit 1."""
 
     exit_code = EXIT_ERROR
 
 
 class UsageError(MMError):
-    """Dữ liệu nhập sai (permalink, channel, nội dung...). Exit 2."""
+    """Bad input (permalink, channel, message...). Exit 2."""
 
     exit_code = EXIT_USAGE
 
 
 class AuthError(MMError):
-    """Chưa đăng nhập, session hết hạn. Exit 3."""
+    """Not logged in or session expired. Exit 3."""
 
     exit_code = EXIT_AUTH
 
@@ -81,7 +81,7 @@ def read_token() -> str:
     except FileNotFoundError:
         token = ""
     if not token:
-        raise AuthError("Chưa đăng nhập. Chạy trong terminal: mm login")
+        raise AuthError("Not logged in. Run in your terminal: mm login")
     return token
 
 
@@ -100,7 +100,7 @@ class Client:
         req = urllib.request.Request(self.base + "/api/v4" + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
         req.add_header("X-Requested-With", "XMLHttpRequest")
-        # Proxy chặn UA mặc định "Python-urllib" -> tự xưng tên thật của công cụ (không giả trình duyệt)
+        # Proxies block the default "Python-urllib" UA -> identify as this tool (never pretend to be a browser)
         req.add_header("User-Agent", USER_AGENT)
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
@@ -108,7 +108,7 @@ class Client:
             resp = urllib.request.urlopen(req, timeout=TIMEOUT)
         except urllib.error.HTTPError as e:
             if e.code == 401 and self.token:
-                raise AuthError("Session hết hạn hoặc không hợp lệ. Chạy trong terminal: mm login") from None
+                raise AuthError("Session expired or invalid. Run in your terminal: mm login") from None
             text = e.read().decode(errors="replace")
             try:
                 payload = json.loads(text or "{}")
@@ -116,21 +116,21 @@ class Client:
                 payload = {}
             if isinstance(payload, dict) and payload.get("message"):
                 detail = "%s (id: %s)" % (payload["message"], payload.get("id", "?"))
-            else:  # không phải JSON của Mattermost -> có thể do proxy/WAF trả về
+            else:  # not Mattermost JSON -> probably returned by a proxy/WAF
                 snippet = re.sub(r"<[^>]+>", " ", text)
                 snippet = re.sub(r"\s+", " ", snippet).strip()[:200]
-                detail = "%s [không phải phản hồi Mattermost; server=%s; body: %s]" % (
-                    e.reason, e.headers.get("Server", "?"), snippet or "(trống)")
+                detail = "%s [not a Mattermost response; server=%s; body: %s]" % (
+                    e.reason, e.headers.get("Server", "?"), snippet or "(empty)")
             raise MMError("HTTP %s: %s" % (e.code, detail)) from None
         except urllib.error.URLError as e:
-            raise MMError("Không kết nối được tới %s (%s)" % (self.base, e.reason)) from None
+            raise MMError("Cannot connect to %s (%s)" % (self.base, e.reason)) from None
         if raw:
             return resp
         text = resp.read().decode()
 
         return json.loads(text) if text else None
 
-    # ---- lookup helpers (có cache trong 1 lần chạy)
+    # ---- lookup helpers (cached for one run)
     def usernames(self, ids: List[str]) -> Dict[str, str]:
         missing = [i for i in set(ids) if i and i not in self._users]
         if missing:
@@ -161,7 +161,7 @@ class Client:
 
     def team_name(self, channel_id: str) -> str:
         team_id = self.channel(channel_id).get("team_id")
-        if not team_id:  # DM/group không có team -> dùng team đầu tiên
+        if not team_id:  # DMs/groups have no team -> use the first team
             teams = self.my_teams()
             team_id = teams[0]["id"] if teams else ""
         return self.team(team_id)["name"] if team_id else "_"
@@ -182,13 +182,13 @@ def parse_post_id(ref: str) -> str:
         return m.group(1)
     if POST_ID_RE.match(ref):
         return ref
-    raise UsageError("Không nhận ra permalink/post id: %s" % ref)
+    raise UsageError("Not a permalink or post id: %s" % ref)
 
 
 def parse_channel_ref(ref: str) -> List[str]:
     parts = ref.strip().strip("/").split("/")
     if len(parts) != 2 or not all(parts):
-        raise UsageError("Channel phải có dạng <team>/<channel>, ví dụ: acme/town-square")
+        raise UsageError("Channel must look like <team>/<channel>, e.g. acme/town-square")
     return parts
 
 
@@ -204,9 +204,9 @@ def read_message(value: str) -> str:
     msg = sys.stdin.read() if value == "-" else value
     msg = msg.strip()
     if not msg:
-        raise UsageError("Nội dung trống.")
+        raise UsageError("Message is empty.")
     if len(msg) > MAX_MESSAGE:
-        raise UsageError("Nội dung quá dài (>%d ký tự)." % MAX_MESSAGE)
+        raise UsageError("Message is too long (>%d characters)." % MAX_MESSAGE)
 
     return msg
 
@@ -226,7 +226,7 @@ def print_json(data: Any) -> None:
 
 
 def post_view(cli: Client, p: Dict[str, Any], with_link: bool = True) -> Dict[str, Any]:
-    """Cấu trúc --json của 1 tin nhắn (nội dung đầy đủ, không cắt)."""
+    """--json structure of one post (full message, never truncated)."""
     users = cli.usernames([p.get("user_id", "")])
     view = {
         "id": p["id"],
@@ -248,7 +248,7 @@ def print_posts(cli: Client, posts: List[Dict[str, Any]], max_chars: int, show_l
     for p in posts:
         msg = p.get("message", "")
         if max_chars and len(msg) > max_chars:
-            msg = msg[:max_chars] + " …[cắt bớt, dùng --max-chars 0 để xem đủ]"
+            msg = msg[:max_chars] + " …[truncated, use --max-chars 0 to see all]"
         files = (p.get("metadata") or {}).get("files") or []
         if files:
             msg += "\n[file: %s]" % ", ".join(f.get("name", "?") for f in files)
@@ -267,11 +267,11 @@ def print_posts(cli: Client, posts: List[Dict[str, Any]], max_chars: int, show_l
 
 def cmd_login(args, conf) -> None:
     if not sys.stdin.isatty():
-        raise UsageError("mm login phải chạy trực tiếp trong terminal của bạn.")
-    url = args.url or conf.get("url") or input("Mattermost URL (vd https://chat.cong-ty.vn): ").strip()
+        raise UsageError("mm login must be run directly in your own terminal.")
+    url = args.url or conf.get("url") or input("Mattermost URL (e.g. https://chat.example.com): ").strip()
     url = url.rstrip("/")
     if not url.startswith("https://") and not url.startswith("http://"):
-        raise UsageError("URL phải bắt đầu bằng https:// hoặc http://")
+        raise UsageError("URL must start with https:// or http://")
     login_id = input("Username/email: ").strip()
     password = getpass.getpass("Password: ")
     body = {"login_id": login_id, "password": password}
@@ -281,18 +281,18 @@ def cmd_login(args, conf) -> None:
     except MMError as e:
         if "mfa" not in str(e).lower():
             raise
-        body["token"] = input("Mã MFA: ").strip()
+        body["token"] = input("MFA code: ").strip()
         resp = cli.request("POST", "/users/login", body, raw=True)
     finally:
         password = body["password"] = ""
     token = resp.headers.get("Token")
     if not token:
-        raise MMError("Server không trả về token.")
+        raise MMError("The server did not return a token.")
     user = json.loads(resp.read().decode())
     conf["url"] = url
     write_private(CONF_FILE, json.dumps(conf, indent=2))
     write_private(TOKEN_FILE, token)
-    print("Đăng nhập OK: @%s. Token lưu ở %s (600)." % (user.get("username"), TOKEN_FILE))
+    print("Logged in as @%s. Token saved to %s (600)." % (user.get("username"), TOKEN_FILE))
 
 
 def cmd_logout(cli: Client, args) -> None:
@@ -301,7 +301,7 @@ def cmd_logout(cli: Client, args) -> None:
     finally:
         if os.path.exists(TOKEN_FILE):
             os.remove(TOKEN_FILE)
-    print("Đã logout và xóa token.")
+    print("Logged out and token deleted.")
 
 
 # --------------------------------------------------------------------------- commands
@@ -345,7 +345,7 @@ def cmd_thread(cli: Client, args) -> None:
                     "posts": [post_view(cli, p, with_link=False) for p in posts]})
         return
     ch = cli.channel(post["channel_id"])
-    print("# Thread trong ~%s (%d tin) — %s\n" % (ch.get("name"), len(posts), root_link))
+    print("# Thread in ~%s (%d posts) — %s\n" % (ch.get("name"), len(posts), root_link))
     print_posts(cli, posts, args.max_chars)
 
 
@@ -354,7 +354,7 @@ def cmd_search(cli: Client, args) -> None:
     if args.team:
         teams = [t for t in teams if t["name"] == args.team]
         if not teams:
-            raise UsageError("Không thấy team '%s' trong các team của bạn." % args.team)
+            raise UsageError("Team '%s' is not one of your teams." % args.team)
     found: List[Dict[str, Any]] = []
     for t in teams:
         body = {"terms": args.terms, "is_or_search": False, "page": 0, "per_page": args.n}
@@ -365,9 +365,9 @@ def cmd_search(cli: Client, args) -> None:
         print_json({"terms": args.terms, "posts": [post_view(cli, p) for p in found]})
         return
     if not found:
-        print("Không có kết quả.")
+        print("No results.")
         return
-    print("# %d kết quả cho: %s\n" % (len(found), args.terms))
+    print("# %d results for: %s\n" % (len(found), args.terms))
     print_posts(cli, found, args.max_chars, show_link=True)
 
 
@@ -377,7 +377,7 @@ def cmd_history(cli: Client, args) -> None:
     if args.json:
         print_json({"channel": cli.channel_ref(ch["id"]), "posts": [post_view(cli, p) for p in posts]})
         return
-    print("# ~%s — %d tin gần nhất\n" % (ch["name"], len(posts)))
+    print("# ~%s — last %d posts\n" % (ch["name"], len(posts)))
     print_posts(cli, posts, args.max_chars, show_link=args.links)
 
 
@@ -404,7 +404,7 @@ def cmd_file(cli: Client, args) -> None:
     post = cli.request("GET", "/posts/" + parse_post_id(args.ref))
     files = (post.get("metadata") or {}).get("files") or []
     if not files:
-        raise UsageError("Tin nhắn này không có file đính kèm.")
+        raise UsageError("This message has no attachments.")
     out_dir = os.path.abspath(os.path.expanduser(args.out))
     os.makedirs(out_dir, exist_ok=True)
     saved = []
@@ -422,7 +422,7 @@ def cmd_file(cli: Client, args) -> None:
                 size += len(chunk)
         saved.append({"name": f.get("name", ""), "path": dest, "bytes": size})
         if not args.json:
-            print("Đã tải: %s (%d bytes)" % (dest, size))
+            print("Saved: %s (%d bytes)" % (dest, size))
     if args.json:
         print_json({"files": saved})
 
@@ -435,10 +435,10 @@ def send(cli: Client, args, channel_id: str, root_id: Optional[str]) -> None:
             print_json({"dryRun": True, "channel": target, "rootId": root_id, "message": message,
                         "id": None, "permalink": None})
             return
-        print("[dry-run] Sẽ %s ~%s:\n" % ("reply thread trong" if root_id else "đăng vào", target))
+        print("[dry-run] Would %s ~%s:\n" % ("reply in a thread in" if root_id else "post to", target))
         for line in message.splitlines():
             print("    " + line)
-        print("\nChưa gửi gì.")
+        print("\nNothing was sent.")
         return
     body = {"channel_id": channel_id, "message": message}
     if root_id:
@@ -449,7 +449,7 @@ def send(cli: Client, args, channel_id: str, root_id: Optional[str]) -> None:
         print_json({"dryRun": False, "channel": target, "rootId": root_id, "message": message,
                     "id": created["id"], "permalink": link})
         return
-    print("%s: %s" % ("Đã reply" if root_id else "Đã đăng", link))
+    print("%s: %s" % ("Replied" if root_id else "Posted", link))
 
 
 def cmd_reply(cli: Client, args) -> None:
@@ -464,58 +464,58 @@ def cmd_post(cli: Client, args) -> None:
 # --------------------------------------------------------------------------- main
 
 def add_json(s: argparse.ArgumentParser) -> None:
-    s.add_argument("--json", action="store_true", help="in JSON gọn (cấu trúc ổn định, cho script/AI)")
+    s.add_argument("--json", action="store_true", help="print compact JSON (stable structure, for scripts/AI)")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mm", description="Mattermost CLI (session token).",
-                                epilog="Exit: 0 OK, 1 lỗi, 2 sai cú pháp/dữ liệu nhập, 3 cần login.")
+                                epilog="Exit: 0 OK, 1 error, 2 bad input, 3 login needed.")
     p.add_argument("--version", action="version", version="mm-cli %s" % VERSION)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("login", help="đăng nhập, lưu token (chạy trong terminal)")
+    s = sub.add_parser("login", help="log in and save the token (run in your terminal)")
     s.add_argument("--url")
-    sub.add_parser("logout", help="thu hồi session + xóa token")
+    sub.add_parser("logout", help="revoke the session and delete the token")
 
-    s = sub.add_parser("me", help="test kết nối")
+    s = sub.add_parser("me", help="check the connection and current user")
     add_json(s)
-    s = sub.add_parser("channels", help="liệt kê team/channel đang tham gia")
+    s = sub.add_parser("channels", help="list the teams/channels you belong to")
     add_json(s)
 
-    s = sub.add_parser("thread", help="đọc cả thread")
-    s.add_argument("ref", help="permalink .../pl/<id> hoặc post id")
+    s = sub.add_parser("thread", help="read a whole thread")
+    s.add_argument("ref", help="permalink .../pl/<id> or post id")
     s.add_argument("--max-chars", type=int, default=3000)
     add_json(s)
 
-    s = sub.add_parser("search", help="tìm tin nhắn")
+    s = sub.add_parser("search", help="search messages")
     s.add_argument("terms")
     s.add_argument("--team")
     s.add_argument("-n", type=int, default=20)
     s.add_argument("--max-chars", type=int, default=1000)
     add_json(s)
 
-    s = sub.add_parser("history", help="N tin gần nhất của channel")
+    s = sub.add_parser("history", help="last N posts of a channel")
     s.add_argument("channel", help="<team>/<channel>")
     s.add_argument("-n", type=int, default=30)
     s.add_argument("--max-chars", type=int, default=1500)
-    s.add_argument("--links", action="store_true", help="in kèm permalink")
+    s.add_argument("--links", action="store_true", help="print permalinks")
     add_json(s)
 
-    s = sub.add_parser("file", help="tải file đính kèm của 1 tin nhắn (không in nội dung)")
-    s.add_argument("ref", help="permalink .../pl/<id> hoặc post id")
-    s.add_argument("-o", "--out", default="~/Downloads", help="thư mục lưu (mặc định ~/Downloads)")
+    s = sub.add_parser("file", help="download the attachments of a message (content is not printed)")
+    s.add_argument("ref", help="permalink .../pl/<id> or post id")
+    s.add_argument("-o", "--out", default="~/Downloads", help="output folder (default ~/Downloads)")
     add_json(s)
 
-    s = sub.add_parser("reply", help="[GHI] reply vào thread")
+    s = sub.add_parser("reply", help="[WRITE] reply in a thread")
     s.add_argument("ref")
-    s.add_argument("message", help='nội dung, hoặc "-" để đọc stdin')
-    s.add_argument("--dry-run", action="store_true", help="chỉ in, không gửi")
+    s.add_argument("message", help='message, or "-" to read stdin')
+    s.add_argument("--dry-run", action="store_true", help="print only, do not send")
     add_json(s)
 
-    s = sub.add_parser("post", help="[GHI] đăng tin mới vào channel")
+    s = sub.add_parser("post", help="[WRITE] post a new message to a channel")
     s.add_argument("channel", help="<team>/<channel>")
-    s.add_argument("message", help='nội dung, hoặc "-" để đọc stdin')
-    s.add_argument("--dry-run", action="store_true", help="chỉ in, không gửi")
+    s.add_argument("message", help='message, or "-" to read stdin')
+    s.add_argument("--dry-run", action="store_true", help="print only, do not send")
     add_json(s)
 
     return p
@@ -542,10 +542,10 @@ def main() -> None:
             cmd_login(args, conf)
             return
         if not conf.get("url"):
-            raise AuthError("Chưa cấu hình. Chạy trong terminal: mm login")
+            raise AuthError("Not configured. Run in your terminal: mm login")
         COMMANDS[args.cmd](Client(conf["url"], read_token()), args)
     except MMError as e:
-        print("Lỗi: %s" % e, file=sys.stderr)
+        print("Error: %s" % e, file=sys.stderr)
         sys.exit(e.exit_code)
     except KeyboardInterrupt:
         sys.exit(130)
