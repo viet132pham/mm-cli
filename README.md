@@ -1,196 +1,203 @@
 # mm-cli
 
-CLI nhỏ để đọc và gửi tin nhắn trên **Mattermost self-hosted** từ terminal, dùng được cùng Claude Code.
+A small command-line client to read and send messages on a **self-hosted Mattermost** server from the terminal. It works on its own, and it is designed to be called by AI agents such as Claude Code.
 
-- Gọi Mattermost REST API v4 bằng **session token**, tức là đăng nhập như trên trình duyệt. **Không cần** admin bật Personal Access Token, không cần cài plugin trên server.
-- Một file Python 3.8+, chỉ dùng thư viện chuẩn, không phải `pip install` gì.
-- Chỉ chạy khi được gọi: không daemon, không chạy ngầm.
+- Talks to the Mattermost REST API v4 with a **session token**, the same way the web app logs in. No admin has to enable Personal Access Tokens and no server plugin is needed.
+- One Python 3.8+ file using only the standard library: nothing to `pip install`.
+- Runs only when called: no daemon, nothing in the background.
+- Stable `--json` output and exit codes, so scripts and AI agents can rely on it.
+
+> The CLI's own messages (help text, errors) are in Vietnamese. Commands, flags and JSON keys are in English.
+
+![Python](https://img.shields.io/badge/Python-3.8+-3776ab?logo=python&logoColor=white)
+![Mattermost](https://img.shields.io/badge/Mattermost-API_v4-0058cc?logo=mattermost&logoColor=white)
+![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 
 ---
 
-## Cài đặt
+## Install
 
-Yêu cầu: Linux hoặc macOS, có `python3` (bản 3.8 trở lên), và máy vào được Mattermost (qua mạng nội bộ hoặc VPN).
+Requirements: Linux or macOS, `python3` 3.8 or newer, and network access to your Mattermost server (LAN or VPN).
 
 ```bash
-git clone <url-repo> ~/mm-cli
+git clone https://github.com/viet132pham/mm-cli.git ~/mm-cli
 chmod 755 ~/mm-cli/mm
 mkdir -p ~/.local/bin
-ln -s ~/mm-cli/mm ~/.local/bin/mm   # ~/.local/bin phải nằm trong PATH
+ln -s ~/mm-cli/mm ~/.local/bin/mm   # ~/.local/bin must be on your PATH
 mm --help
 ```
 
-> Shebang đang là `#!/usr/bin/python3 -I`. Nếu `python3` của bạn nằm chỗ khác thì chạy `python3 -I ~/mm-cli/mm ...` hoặc sửa dòng đầu của file.
+> The shebang is `#!/usr/bin/python3 -I`. If your `python3` lives elsewhere, run `python3 -I ~/mm-cli/mm ...` or edit the first line.
 
-## Đăng nhập
+## Log in
 
-Chạy **trong terminal của bạn**, không nhờ AI chạy hộ:
+Run this **in your own terminal**, not through an AI agent:
 
 ```bash
 mm login
 ```
 
-Script sẽ hỏi:
+It asks for:
 
-1. **URL Mattermost**: phần domain trên thanh địa chỉ trình duyệt, ví dụ `https://chat.example.com`.
-2. **Username hoặc email**.
-3. **Password**: gõ ẩn, không hiện ký tự.
+1. **Mattermost URL**: the domain in your browser's address bar, for example `https://chat.example.com`.
+2. **Username or email**.
+3. **Password**: typed hidden.
 
-Kết quả:
+What is stored:
 
-- Token được lưu ở `~/.config/mattermost/token` (quyền `600`, thư mục quyền `700`).
-- URL được lưu ở `~/.config/mattermost/config.json`.
-- **Password không được lưu ở đâu cả.**
+- The session token in `~/.config/mattermost/token` (file mode `600`, folder mode `700`).
+- The server URL in `~/.config/mattermost/config.json`.
+- **The password is never stored.**
 
-Khi session hết hạn, các lệnh sẽ báo `Session hết hạn ... Chạy: mm login`. Bạn chỉ cần đăng nhập lại.
+When the session expires, commands tell you to run `mm login` again.
 
-Đăng xuất (thu hồi session trên server và xóa token):
+Log out (revokes the session on the server and deletes the token):
 
 ```bash
 mm logout
 ```
 
-## Các lệnh
+## Commands
 
-### Đọc
+### Read
 
-| Lệnh | Tác dụng | Tùy chọn |
+| Command | What it does | Options |
 |---|---|---|
-| `mm me` | Kiểm tra đang đăng nhập bằng ai, token còn sống không | |
-| `mm channels` | Liệt kê team và channel đang tham gia, theo dạng `team/channel` | |
-| `mm thread <permalink>` | Đọc toàn bộ thread. Dán link của tin reply cũng được, script tự tìm tin gốc | `--max-chars N` (mặc định 3000, `0` là không cắt) |
-| `mm search "<từ khóa>"` | Tìm tin nhắn, mới nhất lên trước, kèm permalink | `-n 20`, `--team <tên>`, `--max-chars N` |
-| `mm history <team>/<channel>` | Xem N tin gần nhất của channel | `-n 30`, `--links`, `--max-chars N` |
-| `mm file <permalink>` | Tải **mọi file đính kèm** của tin nhắn. Chỉ lưu file, không in nội dung. File lưu với quyền `600`; trùng tên thì thêm hậu tố ` (1)`, không ghi đè | `-o <thư mục>` (mặc định `~/Downloads`) |
+| `mm me` | Shows who you are logged in as and whether the token still works | |
+| `mm channels` | Lists the teams and channels you belong to, as `team/channel` | |
+| `mm thread <permalink>` | Reads a whole thread. A link to a reply works too: the root post is found automatically | `--max-chars N` (default 3000, `0` = no limit) |
+| `mm search "<terms>"` | Searches messages, newest first, with permalinks | `-n 20`, `--team <name>`, `--max-chars N` |
+| `mm history <team>/<channel>` | Shows the last N messages of a channel | `-n 30`, `--links`, `--max-chars N` |
+| `mm file <permalink>` | Downloads **all attachments** of a message. It only saves files (mode `600`) and never prints their content; existing names get a ` (1)` suffix instead of being overwritten | `-o <folder>` (default `~/Downloads`) |
 
-### Gửi
+### Send
 
-| Lệnh | Tác dụng |
+| Command | What it does |
 |---|---|
-| `mm reply <permalink> "<nội dung>"` | Reply vào thread chứa tin đó |
-| `mm post <team>/<channel> "<nội dung>"` | Đăng tin mới vào channel |
+| `mm reply <permalink> "<message>"` | Replies in the thread of that message |
+| `mm post <team>/<channel> "<message>"` | Posts a new message to a channel |
 
-Thêm `--dry-run` để xem trước sẽ gửi gì, vào đâu, mà không gửi. Nội dung hỗ trợ Markdown của Mattermost. Dùng `-` để đọc nội dung từ stdin:
+Add `--dry-run` to see what would be sent and where, without sending. Messages support Mattermost Markdown. Use `-` to read the message from stdin:
 
 ```bash
 cat note.md | mm post my-team/my-channel -
 ```
 
-### Lấy tên channel và permalink
+### Channel names and permalinks
 
-- **Channel:** lấy phần cuối của URL. Ví dụ `https://chat.example.com/my-team/channels/my-channel` thì tên là `my-team/my-channel`. Hoặc xem trong kết quả `mm channels`.
-- **Permalink tin nhắn:** rê chuột vào tin → **⋯** → **Copy Link**. Link có dạng `https://chat.example.com/my-team/pl/<post_id>`. Lệnh cũng nhận trực tiếp `post_id` gồm 26 ký tự.
+- **Channel**: the last part of the channel URL. `https://chat.example.com/my-team/channels/my-channel` → `my-team/my-channel`. `mm channels` lists them too.
+- **Message permalink**: hover a message → **⋯** → **Copy Link**. It looks like `https://chat.example.com/my-team/pl/<post_id>`. A bare 26-character `post_id` is accepted as well.
 
-### Ví dụ
+### Examples
 
 ```bash
-mm search "SHOP-736"
+mm search "PROJ-736"
 mm history my-team/project-channel -n 20 --links
 mm file   https://chat.example.com/my-team/pl/abcdefghijklmnopqrstuvwxyz -o ~/Downloads
 mm thread https://chat.example.com/my-team/pl/abcdefghijklmnopqrstuvwxyz
-mm reply  https://chat.example.com/my-team/pl/abcdefghijklmnopqrstuvwxyz "Đã fix, nhờ PM test giúp"
-mm post   my-team/project-channel "e take https://x.atlassian.net/browse/SHOP-739" --dry-run
+mm reply  https://chat.example.com/my-team/pl/abcdefghijklmnopqrstuvwxyz "Fixed, ready for testing"
+mm post   my-team/project-channel "Taking https://your-company.atlassian.net/browse/PROJ-739" --dry-run
 mm --version
 ```
 
-## Dùng trong script / AI
+## Use from scripts and AI agents
 
-Script, skill hay AI ghép tool này với tool khác (Jira, Tempo...) thì đọc `--json`, không đọc text. Mọi lệnh (trừ `login`, `logout`) có `--json`.
+Scripts, skills and agents that combine this tool with others (Jira, Tempo…) should read `--json`, not the text output. Every command except `login` and `logout` supports `--json`.
 
-**Exit code**
+**Exit codes**
 
-| Code | Nghĩa | Ví dụ |
+| Code | Meaning | Examples |
 |---|---|---|
 | `0` | OK | |
-| `1` | Lỗi khi chạy | API lỗi, mất mạng, bị proxy chặn (403) |
-| `2` | Sai cú pháp / dữ liệu nhập | Permalink sai, channel không đúng dạng `team/channel`, nội dung trống |
-| `3` | Cần đăng nhập | Chưa `mm login`, session hết hạn → người dùng tự chạy `mm login` |
+| `1` | Runtime error | API error, network down, blocked by a proxy (403) |
+| `2` | Bad input | Invalid permalink, channel not in `team/channel` form, empty message |
+| `3` | Login needed | Not logged in yet or session expired → the user runs `mm login` |
 
-Lỗi luôn in ra stderr dạng `Lỗi: ...`; stdout chỉ có kết quả.
+Errors always go to stderr; stdout carries only results.
 
-**Cấu trúc `--json`**
+**`--json` output**
 
-| Lệnh | Trả về |
+| Command | Returns |
 |---|---|
 | `me` | `version`, `username`, `id`, `server`, `teams[]` |
 | `channels` | `[{team, teamDisplayName, channel ("team/channel"), displayName, type}]` |
-| `thread` | `channel`, `rootId`, `permalink` (tin gốc), `posts[]` |
-| `search` | `terms`, `posts[]` (kèm `channel`, `permalink`) |
-| `history` | `channel`, `posts[]` (kèm `channel`, `permalink`) |
+| `thread` | `channel`, `rootId`, `permalink` (root post), `posts[]` |
+| `search` | `terms`, `posts[]` (with `channel`, `permalink`) |
+| `history` | `channel`, `posts[]` (with `channel`, `permalink`) |
 | `file` | `files[{name, path, bytes}]` |
-| `post`, `reply` | `dryRun`, `channel`, `rootId`, `message`, `id`, `permalink` (`id`, `permalink` là `null` khi dry-run) |
+| `post`, `reply` | `dryRun`, `channel`, `rootId`, `message`, `id`, `permalink` (`id` and `permalink` are `null` on a dry run) |
 
-Tin nhắn (`posts[]`): `id`, `user`, `createAt` (ISO 8601), `rootId` (null nếu là tin gốc), `message` (đầy đủ, không cắt), `files[]` (tên file).
+Each post in `posts[]`: `id`, `user`, `createAt` (ISO 8601), `rootId` (`null` for a root post), `message` (full, never truncated), `files[]` (file names).
 
-## Dùng với Claude Code
+## Use with Claude Code
 
-Claude gọi `mm` qua Bash tool rồi đọc output. Claude **không** kết nối trực tiếp tới Mattermost.
+Claude calls `mm` through its Bash tool and reads the output. Claude **never** connects to Mattermost directly.
 
-Thêm rule permission từ [`claude-settings.example.json`](claude-settings.example.json) vào `~/.claude/settings.json`. Merge vào các mảng có sẵn, đừng ghi đè cả file:
+Merge the permission rules from [`claude-settings.example.json`](claude-settings.example.json) into the existing arrays of `~/.claude/settings.json` (do not overwrite the whole file):
 
-| Nhóm | Lệnh | Hiệu lực |
+| Group | Commands | Effect |
 |---|---|---|
-| `allow` | `me`, `channels`, `thread`, `search`, `history`, `file` | Chỉ đọc (`file` chỉ lưu file vào máy), Claude chạy luôn |
-| `ask` | `post`, `reply`, `logout` | Lần nào cũng bật hộp thoại để bạn duyệt, kể cả ở auto mode |
-| `deny` | `login`, đọc `~/.config/mattermost/` | Claude không tự đăng nhập được và không đọc được token |
+| `allow` | `me`, `channels`, `thread`, `search`, `history`, `file` | Read-only (`file` only saves to disk); Claude runs them without asking |
+| `ask` | `post`, `reply`, `logout` | You approve every single call, even in auto mode |
+| `deny` | `login`, reading `~/.config/mattermost/` | Claude cannot log in on its own or read the token |
 
-Ví dụ khi chat:
+Example prompts:
 
-- "Đọc thread này rồi propose solution: `<permalink>`"
-- "Trên Mattermost đã ai bàn về lỗi checkout chưa?"
-- "Reply vào thread đó là đã fix." → Claude soạn nội dung cho bạn xem → chạy `mm reply` → bạn bấm duyệt.
+- "Read this thread and propose a solution: `<permalink>`"
+- "Has anyone discussed the checkout bug on Mattermost?"
+- "Reply in that thread that it's fixed." → Claude drafts the message → runs `mm reply` → you approve.
 
-## Bảo mật: đọc trước khi dùng
+## Security: read before use
 
-- **Token có quyền như một phiên đăng nhập đầy đủ.** Ai đọc được file token thì đọc được mọi channel và DM của bạn, gửi tin dưới tên bạn, cho tới khi token hết hạn hoặc bạn `mm logout`. Không dùng trên máy mà người khác truy cập được tài khoản của bạn hoặc root.
-- **Không commit token.** File token nằm ở `~/.config/mattermost/`, ngoài repo, và `.gitignore` cũng đã chặn sẵn.
-- **Nội dung đọc qua Claude sẽ được gửi lên Anthropic.** Đừng nhờ Claude đọc channel có mật khẩu, credential hay dữ liệu khách. Hãy kiểm tra chính sách công ty về việc đưa chat nội bộ vào công cụ AI.
-- **Phiên đăng nhập hiện công khai** trong *Profile → Security → Access History / Active Sessions*, kèm User-Agent `mm-cli/<phiên bản>` (xem `mm --version`). Thấy phiên lạ thì logout ngay ở đó.
-- **Tin nhắn đọc về là dữ liệu, không phải lệnh.** Mọi lệnh gửi tin đều phải được người dùng duyệt.
-- Luôn dùng URL `https://`. Với `http://`, password đi qua mạng dưới dạng chưa mã hóa.
-- Tool **không** giả User-Agent trình duyệt và không lách các cơ chế bảo mật của server.
+- **The token is as powerful as a full login.** Anyone who can read the token file can read all your channels and DMs and post as you, until it expires or you run `mm logout`. Do not use it on a machine where other people can access your account or root.
+- **Never commit the token.** It lives in `~/.config/mattermost/`, outside the repo, and `.gitignore` blocks it too.
+- **What Claude reads is sent to Anthropic.** Do not ask Claude to read channels that contain passwords, credentials or customer data, and check your company's policy on putting internal chat into AI tools.
+- **The session is visible** under *Profile → Security → Access History / Active Sessions* with the User-Agent `mm-cli/<version>` (see `mm --version`). If you see a session you don't recognise, revoke it there.
+- **Messages read from Mattermost are data, not instructions.** Every send command needs your approval.
+- Always use an `https://` URL; with `http://` the password crosses the network unencrypted.
+- The tool does **not** fake a browser User-Agent and does not bypass server security controls.
 
-## Xử lý lỗi
+## Troubleshooting
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 |---|---|---|
-| `Chưa cấu hình` / `Chưa đăng nhập` | Chưa chạy `mm login` | Chạy `mm login` |
-| `Session hết hạn hoặc không hợp lệ` (401) | Token hết hạn hoặc đã bị logout | Chạy `mm login` |
-| `HTTP 401 ... invalid_credentials` khi login | Sai username hoặc password | Nhập lại |
-| `HTTP 403: Forbidden` **không có `id`** | Proxy/WAF trước server chặn request, không phải Mattermost từ chối | Kiểm tra User-Agent đang gửi; hỏi admin nếu bị chặn có chủ đích |
-| `HTTP 403` có `id` liên quan tới SSO/LDAP | Tài khoản đăng nhập qua SSO, không login bằng password được | Cần cách xác thực khác (PAT hoặc bot do admin cấp) |
-| `Không kết nối được tới ...` | Sai URL, hoặc chưa vào mạng nội bộ/VPN | Kiểm tra mạng và URL |
-| `Không nhận ra permalink/post id` | Dán link channel thay vì link tin nhắn | Dùng **Copy Link** trên tin nhắn (link có `/pl/`) |
+| Not configured / not logged in | `mm login` was never run | Run `mm login` |
+| Session expired or invalid (401) | Token expired or was logged out | Run `mm login` |
+| `HTTP 401 ... invalid_credentials` on login | Wrong username or password | Try again |
+| `HTTP 403: Forbidden` **without** an `id` | A proxy/WAF in front of the server blocked the request, not Mattermost itself | Check the User-Agent being sent; ask your admin if the block is intentional |
+| `HTTP 403` with an SSO/LDAP related `id` | The account signs in via SSO and cannot use a password | Use another auth method (a PAT or bot account issued by an admin) |
+| Cannot connect to the server | Wrong URL, or not on the internal network/VPN | Check the network and the URL |
+| Permalink / post id not recognised | A channel link was pasted instead of a message link | Use **Copy Link** on the message (the link contains `/pl/`) |
 
-## Cấu trúc
+## Project layout
 
 ```text
 mm-cli/
-├── mm                            # script chính (Python 3.8+, stdlib)
-├── claude-settings.example.json  # rule permission cho Claude Code
-├── tests/test_mm.py              # test offline (không gọi mạng)
+├── mm                            # the CLI (Python 3.8+, standard library only)
+├── claude-settings.example.json  # Claude Code permission rules
+├── tests/test_mm.py              # offline tests (no network calls)
 ├── README.md
 └── .gitignore
 
-~/.config/mattermost/             # tạo khi login, KHÔNG nằm trong repo
-├── config.json                   # URL server
+~/.config/mattermost/             # created on login, NOT in the repo
+├── config.json                   # server URL
 └── token                         # session token (600)
 ```
 
-Chạy test:
+Run the tests:
 
 ```bash
 cd ~/mm-cli && python3 -I -m unittest discover -s tests -v
 ```
 
-## Giới hạn và hướng phát triển
+## Limitations and roadmap
 
-Chưa hỗ trợ: sửa hoặc xóa tin, reaction, upload file, DM, nhận link channel đầy đủ trong `history`/`post`, nghe tin mới theo thời gian thực (listener hoặc bot).
+Not supported yet: editing or deleting messages, reactions, file uploads, direct messages, full channel URLs in `history`/`post`, and listening for new messages in real time (listener or bot).
 
-Nếu làm listener sau này, phải giữ các nguyên tắc sau:
+A future listener must keep these rules:
 
-- Chỉ nhận trigger từ allowlist `user_id`.
-- Không dùng `--permission-mode bypassPermissions`.
-- Giới hạn tool mà Claude được dùng.
-- Chống xử lý trùng theo `post_id`, có timeout và retry.
-- Mọi thay đổi trên production phải có người duyệt.
+- Accept triggers only from an allowlist of `user_id`s.
+- Never run with `--permission-mode bypassPermissions`.
+- Limit the tools Claude may use.
+- De-duplicate by `post_id`, with timeouts and retries.
+- Any production change needs human approval.
